@@ -635,6 +635,7 @@ whitehall:
     # never persist across requests. Any truthy value works.
     DISABLE_SECURE_COOKIES: "1"
     GOVUK_UPLOADS_ROOT: /uploads
+    GOVUK_CSP_REPORT_ONLY: "true"
 
 content-tagger:
   memory:
