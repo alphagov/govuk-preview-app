@@ -87,8 +87,16 @@ private
       PreviewsCreateJob.perform_async(preview.id)
       :retried
     end
-    # Anything else is already being built, or woken (which picks up the
-    # latest image itself), or is going away.
+    # Any other preview is left alone, because there's nothing running to
+    # refresh. But it still ends up on the branch's latest commit:
+    #
+    # - If it hasn't found its image yet (it's queued, or waiting for the
+    #   image), ImageResolver looks up the branch's latest commit itself.
+    # - If it has found its image, and is starting up, waking, or asleep, it
+    #   carries on with the commit it started with. Once it's running again,
+    #   it checks whether the branch has moved on since, and refreshes itself
+    #   if so (see PreviewRefresher#refresh_again_if_stale!).
+    # - If it's being deleted, it doesn't matter.
   end
 
   def destroy_preview

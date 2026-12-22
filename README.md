@@ -62,7 +62,7 @@ Until the new version is up, the preview keeps serving the old one, saying it's 
 A GitHub webhook (`POST /webhooks/github`, `GithubWebhooksController`) keeps a preview in step with a pull request, with no one needing to use the previews page (`GithubPullRequestHandler`). It's enabled per app, by `create_preview_on_pr_open` in the manifest. It only acts on pull requests from a branch of the app's own repository - never a fork's, since a preview runs the branch's code - and previews the core stack.
 
 - **Opened, reopened, or marked ready for review** - creates a preview of the PR's branch. A draft waits until it's ready for review.
-- **Pushed to** - refreshes a running preview, as above. A failed preview is retried, as a push may well have fixed it. One that's still being built is left alone, as its build uses the latest image anyway. A sleeping preview isn't refreshed.
+- **Pushed to** - refreshes a running preview, as above. A failed preview is retried, as a push may well have fixed it. One that isn't running yet - or is asleep - is left alone, and catches up with the branch once it is. While it's waiting for its image it follows the branch to its newest commit itself (see [Where images come from](#where-images-come-from)). One that was already starting up, or asleep, is refreshed as soon as it's running, if the branch has moved on in the meantime.
 - **Closed (merged or not)** - tears the preview down.
 
 These show as automatic events. Deliveries are verified against `PREVIEW_APP_GITHUB_WEBHOOK_SECRET` (the HMAC in `X-Hub-Signature-256`), and anything is refused while it's unset.
