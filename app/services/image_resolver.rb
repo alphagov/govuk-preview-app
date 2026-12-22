@@ -121,7 +121,7 @@ private
     req["Accept"] = "application/vnd.github+json"
     # Optional - only to lift the unauthenticated rate limit (60 requests
     # an hour); every repo we read is public.
-    token = ENV["PREVIEW_APP_GITHUB_TOKEN"]
+    token = ENV["PREVIEW_APP_READ_ONLY_GITHUB_TOKEN"]
     req["Authorization"] = "Bearer #{token}" if token.present?
 
     response = Net::HTTP.start(uri.host, uri.port, use_ssl: true) { |http| http.request(req) }
