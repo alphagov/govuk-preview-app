@@ -9,6 +9,9 @@ Rails.application.routes.draw do
   # session - see OauthController#continue.
   get "/oauth/continue", to: "oauth#continue"
 
+  # Pull request events from GitHub - see GithubWebhooksController.
+  post "/webhooks/github", to: "github_webhooks#create"
+
   resources :previews, only: %i[index new create destroy] do
     member do
       # Named so as not to shadow Kernel#sleep, or Ruby's `retry` keyword.
