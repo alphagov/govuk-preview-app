@@ -20,7 +20,7 @@ On integration, images are pulled through GOV.UK's ECR pull-through cache in fro
 
 ### The manifest
 
-`config/govuk_apps.yml` (parsed by `lib/govuk_apps.rb`) lists every app Preview App can preview: its `repo_url` (which must be under `alphagov/`), an optional `database`, optional `dependencies` (other manifest entries that must be running first - some only in a full stack, see [Core and full stacks](#core-and-full-stacks)), optional `setup_tasks` and `worker_command`, `publicly_readable` for a dependency that's safe to make hostname-routable (see Routing), and a fixed `env` hash for anything that app needs pointed at a real GOV.UK service.
+`config/govuk_apps.yml` (parsed by `lib/govuk_apps.rb`) lists every app Preview App can preview: its `repo_url` (which must be under `alphagov/`), an optional `database`, optional `dependencies` (other manifest entries that must be running first - some only in a full stack, see [Core and full stacks](#core-and-full-stacks)), optional `setup_tasks` and `worker_command`, `publicly_readable` for a dependency that's safe to make hostname-routable (see Routing), `create_preview_on_pr_open` for an app whose pull requests get a preview (see [Pull requests](#pull-requests)), and a fixed `env` hash for anything that app needs pointed at a real GOV.UK service.
 
 ### Building a preview
 
@@ -56,6 +56,89 @@ A running preview can be switched between the two from the previews page (`Previ
 After pushing to a branch, a running preview can be refreshed from the previews page to pick up the branch's latest image, without deleting and rebuilding its stack (`PreviewRefresher`). Its image is resolved again - waiting, if need be, for the commit just pushed to finish building, rather than picking up the previous commit's image. Then its database is migrated with the new image (`db:migrate`, or `db:mongoid:create_indexes` for a Mongoid app) and only its own Deployments are restarted on it (`PreviewBuilder#reconfigure!`). Its dependencies, databases and everything published into them are kept. A `main` preview moves onto the app's latest release.
 
 Until the new version is up, the preview keeps serving the old one, saying it's refreshing; if the new image never appears, it carries on running the old one. A `local:` preview can't be refreshed - its image never changes - so build and create a new one instead.
+
+### Pull requests
+
+A GitHub webhook (`POST /webhooks/github`, `GithubWebhooksController`) keeps a preview in step with a pull request, with no one needing to use the previews page (`GithubPullRequestHandler`). It's enabled per app, by `create_preview_on_pr_open` in the manifest. It only acts on pull requests from a branch of the app's own repository - never a fork's, since a preview runs the branch's code - and previews the core stack.
+
+- **Opened, reopened, or marked ready for review** - creates a preview of the PR's branch. A draft waits until it's ready for review.
+- **Pushed to** - refreshes a running preview, as above. A failed preview is retried, as a push may well have fixed it. One that's still being built is left alone, as its build uses the latest image anyway. A sleeping preview isn't refreshed.
+- **Closed (merged or not)** - tears the preview down.
+
+These show as automatic events. Deliveries are verified against `PREVIEW_APP_GITHUB_WEBHOOK_SECRET` (the HMAC in `X-Hub-Signature-256`), and anything is refused while it's unset.
+
+The PR also shows the preview as a deployment, like Heroku's review apps do: "in progress" while it builds or refreshes, then linking to the preview once it's ready (or saying why it couldn't be), and "inactive" once it's removed (`PreviewGithubReporter`, called by the jobs that build, refresh and destroy previews). This needs `PREVIEW_APP_GITHUB_DEPLOY_TOKEN` - a token that can write deployments to the repository. It's a different token from the optional `PREVIEW_APP_READ_ONLY_GITHUB_TOKEN`, which only lifts the rate limit on reading public repositories. Without it, previews are still managed, just not reported. A GitHub failure is reported to Sentry, never failing a build. A preview that goes missing afterwards (see below) isn't reported.
+
+GitHub has no Signon login, so the webhook route skips it - the signature is its only gate. Nothing else is needed on integration, where Preview App is served directly by the internet-facing `backend` load balancer. But if an authenticating layer is ever put in front of it, it must let `/webhooks/github` through.
+
+#### Setting up the webhook
+
+GitHub signs every delivery with a secret that it shares with Preview App, so the same value goes in two places: GitHub, and AWS Secrets Manager, where Preview App reads it from.
+
+1. **Generate a secret**, as GOV.UK's [password guidelines](https://docs.publishing.service.gov.uk/kubernetes/creating-a-new-database/password.html) say to (they're written for database passwords, but suit this too): 32 characters, letters and numbers only, so there's nothing special to escape. For example, `pwgen -s 32 1` (`brew install pwgen` on macOS).
+
+2. **Put it in AWS Secrets Manager**, as the secret `govuk/govuk-preview-app/github`, following [Creating a non-database secret](https://docs.publishing.service.gov.uk/kubernetes/manage-app/manage-secrets/#creating-a-non-database-secret) in the GOV.UK developer docs. Use the "Other type of secret" option, with one key/value pair for each of Preview App's GitHub credentials:
+
+   | Key | Becomes | What it's for |
+   | --- | --- | --- |
+   | `webhook_secret` | `PREVIEW_APP_GITHUB_WEBHOOK_SECRET` | Verifying webhook deliveries (this section). |
+   | `deploy_token` | `PREVIEW_APP_GITHUB_DEPLOY_TOKEN` | Showing previews on pull requests as deployments (above). |
+   | `read_token` | `PREVIEW_APP_READ_ONLY_GITHUB_TOKEN` | Only lifting the rate limit on reading public repositories (see [Where images come from](#where-images-come-from)). |
+
+   **Create it in all three accounts** - integration, staging and production - not just integration, where Preview App runs. The ExternalSecret that reads it is part of the `external-secrets` chart, which is deployed to every environment, and it can't sync without the secret. The values in staging and production aren't used, as Preview App isn't deployed there, so they can be placeholders. As that page says, give it a description (what it's for, and where to get its value), tag it `added-manually` = `true`, and leave automatic rotation off.
+
+   From there it reaches Preview App by itself: an ExternalSecret (`govuk-preview-app-github`, in [govuk-helm-charts](https://github.com/alphagov/govuk-helm-charts)) copies it into a Kubernetes Secret, and Preview App's web and worker pods get each key as the environment variable above. The ExternalSecret re-syncs hourly, and pods only read their environment when they start - so after changing the secret, wait for it to re-sync, then restart Preview App's pods (`kubectl -n apps rollout restart deployment/govuk-preview-app deployment/govuk-preview-app-worker`). Until `PREVIEW_APP_GITHUB_WEBHOOK_SECRET` is set, every delivery is refused.
+
+3. **Add the webhook to the repository** (Settings → Webhooks → Add webhook; you need to be an admin of it):
+
+   - Payload URL: `https://govuk-preview-app.integration.publishing.service.gov.uk/webhooks/github`
+   - Content type: `application/json`
+   - Secret: the value from step 1
+   - Events: "Let me select individual events", then only "Pull requests"
+
+   GitHub sends a `ping` as soon as it's saved. The webhook's "Recent Deliveries" tab should show it with a `200` response - a `403` means the secret doesn't match what Preview App has.
+
+To change the secret later, change it in both places. Deliveries in between are refused with a `403`, and can be sent again from "Recent Deliveries" (Redeliver).
+
+The repository also needs an app with `create_preview_on_pr_open` in the manifest (see above), or its pull requests are ignored.
+
+#### Trying it locally
+
+Locally Preview App uses a fixed, fake secret, `local-webhook-secret` (`PREVIEW_APP_GITHUB_WEBHOOK_SECRET` in `kubernetes/local/preview-app.yaml`), so you can send it a payload signed with that, with no GitHub involved. With `bin/kind-up` done, define these two shell functions (bash or zsh) once:
+
+```
+secret=local-webhook-secret
+repo=alphagov/whitehall   # the repository of any app with `create_preview_on_pr_open` in the manifest
+url=http://govuk-preview-app.dev.gov.uk:8080/webhooks/github
+
+# webhook <event> <json body>: sends it, signed as GitHub would, and prints the HTTP status
+webhook() {
+  local signature="sha256=$(printf '%s' "$2" | openssl dgst -sha256 -hmac "$secret" | awk '{print $NF}')"
+  curl -s -o /dev/null -w "%{http_code}\n" "$url" \
+    -H 'Content-Type: application/json' \
+    -H "X-GitHub-Event: $1" \
+    -H "X-Hub-Signature-256: $signature" \
+    --data "$2"
+}
+
+# pr <action>: a minimal pull request event, for the branch `my-branch` of $repo
+pr() {
+  printf '{"action":"%s","repository":{"full_name":"%s"},"pull_request":{"number":1,"draft":false,"head":{"ref":"my-branch","repo":{"full_name":"%s"}}}}' "$1" "$repo" "$repo"
+}
+```
+
+Then:
+
+```
+webhook ping '{"zen": "Keep it logically awesome."}'   # 200
+webhook pull_request "$(pr opened)"                    # 202: a preview of my-branch is created
+webhook pull_request "$(pr opened)"                    # 204: it already has one
+webhook pull_request "$(pr closed)"                    # 202: it's being removed
+```
+
+The status says what happened: `200` for a `ping`, `202` if Preview App did something, `204` if there was nothing to do (or an event it ignores), `400` if the body isn't JSON, and `403` if the signature is missing or wrong - try changing `secret` to see that. Watch the preview appear, and go, on <http://govuk-preview-app.dev.gov.uk:8080/previews>, and the automatic events on its Events page.
+
+`my-branch` isn't a real branch, so the preview it creates can't find an image, and ends up `failed`. To see one built, use a real branch of `$repo` that has an open pull request, whose image has been pushed (see [Previewing a branch](#previewing-a-branch)). Nothing is posted back to GitHub locally, as there's no `PREVIEW_APP_GITHUB_DEPLOY_TOKEN`. To change the secret, edit the ConfigMap in `kubernetes/local/preview-app.yaml` and run `bin/kind-deploy`.
 
 ### Routing
 
