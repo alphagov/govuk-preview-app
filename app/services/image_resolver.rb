@@ -82,6 +82,10 @@ class ImageResolver
     File.basename(URI.parse(app.repo_url).path, ".git")
   end
 
+  def latest_image?(image)
+    image.to_s.end_with?(":#{head_commit_sha}")
+  end
+
 private
 
   # Images are per repo, not per manifest entry - so one local build of

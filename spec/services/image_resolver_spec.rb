@@ -174,6 +174,29 @@ RSpec.describe ImageResolver do
       .to raise_error(described_class::ImageError, /whitehall:#{head_sha} \(my-branch's latest commit\) was published.*Build image from PR/)
   end
 
+  describe "#latest_image?" do
+    let(:newer_sha) { "5c3e1b9a07d4f26e8b0a91d3c7f54e2a6b8d0f13" }
+
+    it "is true for the image of the branch's latest commit, from whichever registry" do
+      stub_branch_head("my-branch", head_sha)
+
+      expect(resolver_for("my-branch").latest_image?("ghcr.io/alphagov/govuk/whitehall:#{head_sha}")).to be(true)
+      expect(resolver_for("my-branch").latest_image?("123.dkr.ecr.eu-west-1.amazonaws.com/github/alphagov/govuk/whitehall:#{head_sha}")).to be(true)
+    end
+
+    it "is false once the branch has been pushed to since" do
+      stub_branch_head("my-branch", newer_sha)
+
+      expect(resolver_for("my-branch").latest_image?("ghcr.io/alphagov/govuk/whitehall:#{head_sha}")).to be(false)
+    end
+
+    it "isn't fooled by a tag that merely ends with the commit" do
+      stub_branch_head("my-branch", head_sha)
+
+      expect(resolver_for("my-branch").latest_image?("ghcr.io/alphagov/govuk/whitehall:v1-#{head_sha}")).to be(false)
+    end
+  end
+
   describe "local: sources" do
     it "resolves to the locally-loaded image, without asking GitHub or GHCR" do
       enable_local_images
