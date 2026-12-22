@@ -26,6 +26,46 @@ RSpec.describe ImageResolver do
     expect(resolver_for("main").resolve!).to eq("ghcr.io/alphagov/govuk/whitehall:v3355")
   end
 
+  describe "reading GitHub's API" do
+    let(:releases_url) { "https://api.github.com/repos/alphagov/whitehall/releases/latest" }
+
+    before do
+      stub_request(:head, "https://ghcr.io/v2/alphagov/govuk/whitehall/manifests/v3355").to_return(status: 200)
+      allow(ENV).to receive(:[]).and_call_original
+      allow(ENV).to receive(:[]).with("PREVIEW_APP_READ_ONLY_GITHUB_TOKEN").and_return(token)
+    end
+
+    context "with a read-only token" do
+      let(:token) { "a-read-only-token" }
+
+      it "authenticates with it, to lift GitHub's rate limit" do
+        request = stub_request(:get, releases_url)
+          .with(headers: { "Authorization" => "Bearer a-read-only-token" })
+          .to_return(json_response({ tag_name: "v3355" }))
+
+        resolver_for("main").resolve!
+
+        expect(request).to have_been_requested
+      end
+    end
+
+    [nil, ""].each do |unset|
+      context "with the token #{unset.inspect}" do
+        let(:token) { unset }
+
+        it "reads anonymously" do
+          request = stub_request(:get, releases_url)
+            .with { |request| !request.headers.key?("Authorization") }
+            .to_return(json_response({ tag_name: "v3355" }))
+
+          resolver_for("main").resolve!
+
+          expect(request).to have_been_requested
+        end
+      end
+    end
+  end
+
   def stub_branch_head(branch_path, sha)
     stub_request(:get, "https://api.github.com/repos/alphagov/whitehall/git/ref/heads/#{branch_path}")
       .to_return(json_response({ object: { type: "commit", sha: } }))

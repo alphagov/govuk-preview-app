@@ -29,6 +29,11 @@ data:
   # Allows `local:<tag>` sources - images built from your own checkouts by
   # bin/preview-build. Never set on integration.
   PREVIEW_APP_LOCAL_IMAGES: "true"
+  # Not a real secret - so you can try the GitHub webhook with a payload
+  # signed with it (see "Trying it locally" in the README). There's no
+  # PREVIEW_APP_GITHUB_DEPLOY_TOKEN locally, so nothing is ever posted back
+  # to GitHub.
+  PREVIEW_APP_GITHUB_WEBHOOK_SECRET: local-webhook-secret
 ---
 # A NodePort, not an Ingress: Preview App does its own Host-header routing
 # (HostRouter), so there's nothing for an ingress controller to add

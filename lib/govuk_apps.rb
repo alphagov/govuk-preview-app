@@ -17,8 +17,13 @@ module GovukApps
     :name, :repo_url, :port_env_var, :env, :dependencies, :database, :setup_tasks,
     :worker_command, :publicly_readable, :env_aliases, :resync_tasks, :memory,
     :shared_volumes, :service_account, :self_url_env, :public_paths, :supports_emergency_banner,
+    :create_preview_on_pr_open,
     keyword_init: true
-  )
+  ) do
+    def repo_name
+      URI.parse(repo_url).path.delete_prefix("/").delete_suffix(".git")
+    end
+  end
 
   def self.all
     @all ||= YAML.load_file(Rails.root.join("config/govuk_apps.yml")).map do |name, attrs|
@@ -59,6 +64,7 @@ module GovukApps
         self_url_env: attrs.fetch("self_url_env", []),
         public_paths: attrs["public_paths"],
         supports_emergency_banner: attrs.fetch("supports_emergency_banner", false),
+        create_preview_on_pr_open: attrs.fetch("create_preview_on_pr_open", false),
       )
     end
   end

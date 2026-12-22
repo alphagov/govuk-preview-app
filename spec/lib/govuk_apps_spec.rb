@@ -93,6 +93,17 @@ RSpec.describe GovukApps do
       expect(described_class.find("publishing-api").publicly_readable).to be(false)
     end
 
+    it "parses create_preview_on_pr_open, which is off unless declared" do
+      expect(described_class.find("whitehall").create_preview_on_pr_open).to be(true)
+      expect(described_class.find("frontend").create_preview_on_pr_open).to be(false)
+      expect(described_class.find("publishing-api").create_preview_on_pr_open).to be(false)
+    end
+
+    it "gives a repo_name, from the repo_url" do
+      expect(described_class.find("whitehall").repo_name).to eq("alphagov/whitehall")
+      expect(described_class.find("collections-publisher").repo_name).to eq("alphagov/collections-publisher")
+    end
+
     it "parses declared env_aliases" do
       expect(described_class.find("draft-frontend").env_aliases).to eq(
         "PLEK_SERVICE_CONTENT_STORE_URI" => "PLEK_SERVICE_DRAFT_CONTENT_STORE_URI",

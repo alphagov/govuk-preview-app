@@ -582,6 +582,7 @@ whitehall:
     request: 288Mi
     limit: 768Mi
   repo_url: https://github.com/alphagov/whitehall.git
+  create_preview_on_pr_open: true
   port_env_var: PORT
   database:
     adapter: mysql2
