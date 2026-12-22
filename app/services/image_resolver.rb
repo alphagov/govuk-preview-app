@@ -74,8 +74,7 @@ class ImageResolver
   def resolve!
     return local_image if self.class.local?(branch)
 
-    tag = branch == "main" ? latest_release_tag : head_commit_sha
-    wait_until_published!(tag)
+    tag = wait_until_published!(branch == "main" ? latest_release_tag : head_commit_sha)
     "#{registry}/#{image_name}:#{tag}"
   end
 
@@ -131,6 +130,18 @@ private
     JSON.parse(response.body)
   end
 
+  # Waits until the image with the given tag has been published, and returns
+  # the tag of the image that was published.
+  #
+  # For a branch, that isn't always the tag we were given. The branch can be
+  # pushed to while we're waiting, and when it is, the "Build image from PR"
+  # workflow cancels its build of the previous commit, so the image we were
+  # waiting for never gets published. To cope with that, each time we poll
+  # and find the image isn't there yet, we ask GitHub for the branch's latest
+  # commit again, and wait for that commit's image instead.
+  #
+  # (main isn't affected: it waits for the latest release, which doesn't get
+  # replaced in this way.)
   def wait_until_published!(tag)
     deadline = Time.current + wait_timeout
 
@@ -143,7 +154,10 @@ private
       end
 
       pause
+      tag = head_commit_sha unless branch == "main"
     end
+
+    tag
   end
 
   # Always checked against GHCR itself, even when pods pull through ECR:
