@@ -56,4 +56,35 @@ RSpec.describe "POST /webhooks/github" do
 
     expect(response).to have_http_status(:no_content)
   end
+
+  describe "a pull_request event" do
+    let(:body) do
+      {
+        action: "opened",
+        repository: { full_name: "alphagov/whitehall" },
+        pull_request: { number: 1, draft: false, head: { ref: "my-feature", repo: { full_name: "alphagov/whitehall" } } },
+      }.to_json
+    end
+
+    it "is handled, and acknowledged with 202 if it did something" do
+      deliver(event: "pull_request")
+
+      expect(response).to have_http_status(:accepted)
+      expect(Preview.find_by(app_name: "whitehall", branch: "my-feature")).to be_present
+    end
+
+    it "is acknowledged with 204 if there was nothing to do" do
+      create(:preview, app_name: "whitehall", branch: "my-feature")
+
+      deliver(event: "pull_request")
+
+      expect(response).to have_http_status(:no_content)
+    end
+
+    it "is rejected as a bad request if the body isn't JSON" do
+      deliver(event: "pull_request", payload: "not json", signature: signature_for("not json"))
+
+      expect(response).to have_http_status(:bad_request)
+    end
+  end
 end

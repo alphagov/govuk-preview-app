@@ -6,7 +6,17 @@ class GithubWebhooksController < ActionController::API
   before_action :verify_signature!
 
   def create
-    head(request.headers["X-GitHub-Event"] == "ping" ? :ok : :no_content)
+    case request.headers["X-GitHub-Event"]
+    when "ping"
+      head :ok
+    when "pull_request"
+      # 202 if it did something, 204 if there was nothing to do.
+      head(GithubPullRequestHandler.new(JSON.parse(request.raw_post)).handle! ? :accepted : :no_content)
+    else
+      head :no_content
+    end
+  rescue JSON::ParserError
+    head :bad_request
   end
 
 private
