@@ -1,5 +1,10 @@
 class PreviewsCreateJob < JobBase
   def perform(preview_id)
-    PreviewBuilder.new(Preview.find(preview_id)).build!
+    preview = Preview.find(preview_id)
+    reporter = PreviewGithubReporter.new(preview)
+
+    reporter.building!
+    PreviewBuilder.new(preview).build!
+    reporter.built!
   end
 end

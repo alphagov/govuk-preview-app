@@ -1,5 +1,8 @@
 class PreviewsDestroyJob < JobBase
   def perform(preview_id)
-    PreviewDestroyer.new(Preview.find(preview_id)).destroy!
+    preview = Preview.find(preview_id)
+
+    PreviewGithubReporter.new(preview).removed!
+    PreviewDestroyer.new(preview).destroy!
   end
 end
