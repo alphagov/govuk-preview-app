@@ -29,7 +29,7 @@ RSpec.describe GithubPullRequestHandler do
     it "creates a core stack preview of the PR's branch and queues its build" do
       expect(handle).to eq(:created)
 
-      expect(root_preview).to have_attributes(full_stack: false, status: "queued")
+      expect(root_preview).to have_attributes(full_stack: false, status: "queued", github_repo: "alphagov/whitehall", github_pr_number: 6093)
       expect(PreviewsCreateJob.jobs.size).to eq(1)
       expect(PreviewsCreateJob.jobs.last["args"].first).to eq(root_preview.id)
     end

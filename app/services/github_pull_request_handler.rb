@@ -61,7 +61,13 @@ private
   def create_preview
     return if pull_request["draft"] || existing_preview
 
-    preview = Preview.create!(app_name:, branch:, last_interacted_at: Time.current)
+    preview = Preview.create!(
+      app_name:,
+      branch:,
+      last_interacted_at: Time.current,
+      github_repo: payload.dig("repository", "full_name"),
+      github_pr_number: pull_request["number"],
+    )
     Event.record!(:created, preview, automatic: true)
     PreviewsCreateJob.perform_async(preview.id)
     :created
