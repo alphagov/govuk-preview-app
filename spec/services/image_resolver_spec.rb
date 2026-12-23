@@ -80,6 +80,58 @@ RSpec.describe ImageResolver do
     expect(manifest).to have_been_requested.twice
   end
 
+  # "Build image from PR" cancels a pull request's previous run when it's
+  # pushed to again (its `concurrency` has `cancel-in-progress`), so the
+  # commit a preview first waited for may never be built at all.
+  describe "waiting for a branch that's pushed to again" do
+    let(:new_head_sha) { "5c3e1b9a07d4f26e8b0a91d3c7f54e2a6b8d0f13" }
+
+    # `pause` is stubbed out, so without this an image that never appears
+    # would be polled for the full half hour.
+    before do
+      allow(ENV).to receive(:fetch).and_call_original
+      allow(ENV).to receive(:fetch).with("PREVIEW_APP_IMAGE_WAIT_SECONDS", 1800).and_return("2")
+    end
+
+    def stub_head_moving(*shas)
+      stub_request(:get, "https://api.github.com/repos/alphagov/whitehall/git/ref/heads/my-branch")
+        .to_return(*shas.map { |sha| json_response({ object: { type: "commit", sha: } }) })
+    end
+
+    def stub_manifest(tag, *statuses)
+      stub_request(:head, "https://ghcr.io/v2/alphagov/govuk/whitehall/manifests/#{tag}")
+        .to_return(*statuses.map { |status| { status: } })
+    end
+
+    it "follows it to its newest commit, rather than waiting for one that was never built" do
+      head = stub_head_moving(head_sha, new_head_sha)
+      stub_manifest(head_sha, 404)
+      stub_manifest(new_head_sha, 404, 200)
+
+      expect(resolver_for("my-branch").resolve!).to eq("ghcr.io/alphagov/govuk/whitehall:#{new_head_sha}")
+      # Once to start with, then again after each of the two polls that found nothing.
+      expect(head).to have_been_requested.times(3)
+    end
+
+    it "asks GitHub where the branch is again after every poll, and keeps waiting for the same commit if it hasn't moved" do
+      head = stub_head_moving(head_sha)
+      stub_manifest(head_sha, 404, 404, 404, 200)
+
+      expect(resolver_for("my-branch").resolve!).to eq("ghcr.io/alphagov/govuk/whitehall:#{head_sha}")
+      # Once to start with, then again after each of the three polls that found nothing.
+      expect(head).to have_been_requested.times(4)
+    end
+
+    it "doesn't go looking for a newer release when waiting for main's" do
+      releases = stub_request(:get, "https://api.github.com/repos/alphagov/whitehall/releases/latest")
+        .to_return(json_response({ tag_name: "v3355" }))
+      stub_manifest("v3355", 404, 404, 404, 200)
+
+      expect(resolver_for("main").resolve!).to eq("ghcr.io/alphagov/govuk/whitehall:v3355")
+      expect(releases).to have_been_requested.once
+    end
+  end
+
   # "Build image from PR" can't tag the image with a branch name like this
   # - but always tags it with the commit.
   it "resolves a branch with slashes in its name" do
@@ -120,6 +172,29 @@ RSpec.describe ImageResolver do
 
     expect { resolver_for("my-branch").resolve! }
       .to raise_error(described_class::ImageError, /whitehall:#{head_sha} \(my-branch's latest commit\) was published.*Build image from PR/)
+  end
+
+  describe "#latest_image?" do
+    let(:newer_sha) { "5c3e1b9a07d4f26e8b0a91d3c7f54e2a6b8d0f13" }
+
+    it "is true for the image of the branch's latest commit, from whichever registry" do
+      stub_branch_head("my-branch", head_sha)
+
+      expect(resolver_for("my-branch").latest_image?("ghcr.io/alphagov/govuk/whitehall:#{head_sha}")).to be(true)
+      expect(resolver_for("my-branch").latest_image?("123.dkr.ecr.eu-west-1.amazonaws.com/github/alphagov/govuk/whitehall:#{head_sha}")).to be(true)
+    end
+
+    it "is false once the branch has been pushed to since" do
+      stub_branch_head("my-branch", newer_sha)
+
+      expect(resolver_for("my-branch").latest_image?("ghcr.io/alphagov/govuk/whitehall:#{head_sha}")).to be(false)
+    end
+
+    it "isn't fooled by a tag that merely ends with the commit" do
+      stub_branch_head("my-branch", head_sha)
+
+      expect(resolver_for("my-branch").latest_image?("ghcr.io/alphagov/govuk/whitehall:v1-#{head_sha}")).to be(false)
+    end
   end
 
   describe "local: sources" do

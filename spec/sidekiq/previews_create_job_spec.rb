@@ -24,4 +24,17 @@ RSpec.describe PreviewsCreateJob do
     expect(builder).to have_received(:build!).ordered
     expect(reporter).to have_received(:built!).ordered
   end
+
+  it "refreshes it once it's built, if its branch was pushed to while it was starting up" do
+    preview = create(:preview, app_name: "frontend", branch: "my-branch")
+    builder = instance_double(PreviewBuilder, build!: nil)
+    allow(PreviewBuilder).to receive(:new).with(preview).and_return(builder)
+    refresher = instance_double(PreviewRefresher, refresh_again_if_stale!: nil)
+    allow(PreviewRefresher).to receive(:new).with(preview).and_return(refresher)
+
+    described_class.new.perform(preview.id)
+
+    expect(builder).to have_received(:build!).ordered
+    expect(refresher).to have_received(:refresh_again_if_stale!).ordered
+  end
 end

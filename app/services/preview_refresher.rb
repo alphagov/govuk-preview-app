@@ -27,4 +27,26 @@ class PreviewRefresher
     PreviewBuilder.new(root, image:).build!
     root.update!(status_message: nil) if root.reload.running?
   end
+
+  def refresh_again_if_stale!
+    PreviewsRefreshJob.perform_async(root.id) if stale?
+  end
+
+private
+
+  def stale?
+    # Only do the staleness check on Pull Request previews, which need to be kept in sync with pushes
+    return false unless root.github_pr_number && root.reload.running? && root.status_message.blank?
+
+    app = GovukApps.find(root.app_name)
+    return false unless app
+
+    !ImageResolver.new(app, root.branch).latest_image?(KubernetesRunner.new(root).current_image)
+  rescue ActiveRecord::RecordNotFound
+    false
+  rescue StandardError => e
+    Rails.logger.warn("PreviewRefresher: couldn't check whether #{root.slug} is stale: #{e.message}")
+    GovukError.notify(e)
+    false
+  end
 end

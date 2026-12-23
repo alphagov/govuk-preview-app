@@ -6,5 +6,6 @@ class PreviewsCreateJob < JobBase
     reporter.building!
     PreviewBuilder.new(preview).build!
     reporter.built!
+    PreviewRefresher.new(preview).refresh_again_if_stale!
   end
 end

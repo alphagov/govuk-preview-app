@@ -13,7 +13,7 @@ Preview App is a Rails app plus a Sidekiq worker. It never builds or runs anythi
 Nothing is built in the cluster. `ImageResolver` finds the image GOV.UK's own GitHub Actions already pushed to `ghcr.io/alphagov/govuk/<repo>`:
 
 - **`main`** - the app's latest release, tagged e.g. `v1234` by its own deploy workflow. Every dependency preview runs `main` unless another branch is chosen for it, so these work out of the box.
-- **any other branch** - the image tagged with the branch's head commit SHA, pushed by the app's "Build image from PR" workflow (with pushing enabled). A preview waits (`waiting_for_image`) until it appears, so you can create one straight after pushing. The head commit is looked up on GitHub, so this works for any branch with an open pull request, even one with a `/` in its name (which the workflow can't also tag the image with).
+- **any other branch** - the image tagged with the branch's head commit SHA, pushed by the app's "Build image from PR" workflow (with pushing enabled). A preview waits (`waiting_for_image`) until it appears, so you can create one straight after pushing. If the branch is pushed to again while it waits, it waits for the new head commit's image instead: the workflow cancels the build of the commit before, so that image may never appear. The head commit is looked up on GitHub, so this works for any branch with an open pull request, even one with a `/` in its name (which the workflow can't also tag the image with).
 - **`local:<tag>`** - local development only: an image built from your own checkout by `bin/preview-build` and loaded straight into the kind cluster. See [Previewing local code](#previewing-local-code).
 
 On integration, images are pulled through GOV.UK's ECR pull-through cache in front of GHCR (`PREVIEW_APP_IMAGE_REGISTRY`).
@@ -62,7 +62,7 @@ Until the new version is up, the preview keeps serving the old one, saying it's 
 A GitHub webhook (`POST /webhooks/github`, `GithubWebhooksController`) keeps a preview in step with a pull request, with no one needing to use the previews page (`GithubPullRequestHandler`). It's enabled per app, by `create_preview_on_pr_open` in the manifest. It only acts on pull requests from a branch of the app's own repository - never a fork's, since a preview runs the branch's code - and previews the core stack.
 
 - **Opened, reopened, or marked ready for review** - creates a preview of the PR's branch. A draft waits until it's ready for review.
-- **Pushed to** - refreshes a running preview, as above. A failed preview is retried, as a push may well have fixed it. One that's still being built is left alone, as its build uses the latest image anyway. A sleeping preview isn't refreshed.
+- **Pushed to** - refreshes a running preview, as above. A failed preview is retried, as a push may well have fixed it. One that isn't running yet - or is asleep - is left alone, and catches up with the branch once it is. While it's waiting for its image it follows the branch to its newest commit itself (see [Where images come from](#where-images-come-from)). One that was already starting up, or asleep, is refreshed as soon as it's running, if the branch has moved on in the meantime.
 - **Closed (merged or not)** - tears the preview down.
 
 These show as automatic events. Deliveries are verified against `PREVIEW_APP_GITHUB_WEBHOOK_SECRET` (the HMAC in `X-Hub-Signature-256`), and anything is refused while it's unset.
